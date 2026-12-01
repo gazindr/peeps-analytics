@@ -18,7 +18,29 @@ public static class HtmlFunnelJs
 
     [DllImport("__Internal")]
     static extern void HtmlFunnel_LogGameReady(float sec);
+
+    [DllImport("__Internal")]
+    static extern int HtmlFunnel_GameplayStart();
 #endif
+
+    /// <summary>
+    /// Tells funnel.js about the first gameplay start. True when funnel.js sends HTML_ / gameplay_start itself;
+    /// false without funnel.js (or with one older than BetterAnalytics 1.9.0), then C# has to send it.
+    /// </summary>
+    public static bool MarkGameplayStart()
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        try
+        {
+            return HtmlFunnel_GameplayStart() == 1;
+        }
+        catch
+        {
+            // Plugin missing or template without funnel.js
+        }
+#endif
+        return false;
+    }
 
     public static string GetPlayerId()
     {

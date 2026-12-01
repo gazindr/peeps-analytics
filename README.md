@@ -32,7 +32,7 @@ https://github.com/gazindr/peeps-analytics.git
 | --- | --- |
 | `AnalyticsManager` | heartbeat, playtime, FPS, кастомные события → `analytics.php`. На старте шлёт `HTML_ / gameready` |
 | `AnalyticsFunnel` | `SetFunnel("Level1", 1)` → `funnel.php`. `gameready` считает время от того же старта, что и `gameloading` |
-| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль |
+| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P) |
 | `HtmlFunnel.jslib` | общий `player_id` у HTML и C# |
 | `RemoteConfigLoader` | только получает флаги |
 | `RemoteConfigActions` | закрытый скрипт игры: читает лоадер и применяет флаги |
@@ -44,6 +44,25 @@ AnalyticsManager.Instance.SendCustomEvent("ShopOpen");
 AnalyticsFunnel.Instance.SetFunnel("Level1", "Start");
 AnalyticsFunnel.Instance.SetFunnel("Level1", 1);
 ```
+
+## C2P (gameplay start)
+
+C2P в админке — доля запусков, которые от начала загрузки (`HTML_ / start_loading`) дошли до первого gameplay start (`HTML_ / gameplay_start`, один раз за запуск).
+
+`funnel.js` сам ловит первый вызов:
+
+- `PokiSDK.gameplayStart()`
+- `CrazyGames.SDK.game.gameplayStart()`
+- Yandex `GameplayAPI.start()`
+- Playgama Bridge `sendMessage('gameplay_started')` / `sendMessage('level_started')`
+
+Код игры трогать не нужно. Если геймплей стартует без этих SDK, вызови сам:
+
+```csharp
+AnalyticsFunnel.Instance.GameplayStart(); // можно на каждом старте уровня — считается только первый
+```
+
+Обновление пакета само заменит `funnel.js` в шаблонах `Assets/WebGLTemplates/*`, если файл не правили руками (Host и Game Folder сохраняются, старый файл — в `Library/BetterAnalytics`). Изменённый вручную `funnel.js` не трогается: в консоли будет предупреждение — перенеси правки в новый шаблон (**Reinstall funnel.js**) или вызывай `GameplayStart()` из игры.
 
 ## Remote Config
 

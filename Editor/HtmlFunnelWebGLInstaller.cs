@@ -59,6 +59,9 @@ public static class HtmlFunnelWebGLInstaller
     [InitializeOnLoadMethod]
     static void AutoInstallOnce()
     {
+        // every script reload (a package update is one): bring an older funnel.js in the template up to date
+        EditorApplication.delayCall += UpgradeTemplateIfOutdated;
+
         if (SessionState.GetBool("BetterAnalytics.FunnelInstallChecked", false) ||
             SessionState.GetBool("PeepsAnalytics.FunnelInstallChecked", false))
             return;
@@ -82,6 +85,7 @@ public static class HtmlFunnelWebGLInstaller
 
         if (File.Exists(dst) && !overwrite)
         {
+            UpgradeTemplateIfOutdated();
             ConnectFunnelToHtml(installJsIfMissing: false);
             ApplySavedFolderToFunnelJs();
             if (logAlways)
@@ -93,6 +97,141 @@ public static class HtmlFunnelWebGLInstaller
         ConnectFunnelToHtml(installJsIfMissing: false);
         ApplySavedFolderToFunnelJs();
         Debug.Log("[BetterAnalytics] Installed funnel.js. Set Host and Game Folder via BetterAnalytics → Game Folder.\n" + dst);
+    }
+
+    /// <summary>
+    /// Replaces every untouched funnel.js in Assets/WebGLTemplates/* (and the active template) that is older than the
+    /// package's, each keeping its own SERVER_HOST / GAME_FOLDER (a Poki template with an empty host stays empty).
+    /// </summary>
+    public static void UpgradeTemplateIfOutdated()
+    {
+        string src = Path.Combine(PackageRoot(), "Editor", "FunnelTemplate", "funnel.js.txt");
+        if (!File.Exists(src))
+            return;
+        var files = new System.Collections.Generic.List<string>();
+        var seen = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        void Add(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return;
+            if (seen.Add(Path.GetFullPath(path)))
+                files.Add(path);
+        }
+        Add(FunnelJsPath);
+        string root = Path.Combine(Application.dataPath, "WebGLTemplates");
+        if (Directory.Exists(root))
+            foreach (string dir in Directory.GetDirectories(root))
+                Add(Path.Combine(dir, "funnel.js"));
+
+        bool changed = false;
+        foreach (string path in files)
+            changed |= UpgradeIfOutdated(src, path);
+        if (changed && !BuildPipeline.isBuildingPlayer)
+            AssetDatabase.Refresh();
+    }
+
+    static readonly Regex FunnelJsVersionRe =new Regex(@"var\s+FUNNEL_JS_VERSION\s*=\s*(\d+)", RegexOptions.CultureInvariant);
+    static readonly Regex FunnelJsHostRe = new Regex(@"var\s+SERVER_HOST\s*=\s*['""]([^'""]*)['""]", RegexOptions.CultureInvariant);
+    static readonly Regex FunnelJsFolderRe = new Regex(@"var\s+GAME_FOLDER\s*=\s*['""]([^'""]*)['""]", RegexOptions.CultureInvariant);
+
+    // SHA-1 of every funnel.js template the package shipped before FUNNEL_JS_VERSION, normalized by NormalizeFunnelJs
+    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad). Only such untouched copies are replaced automatically.
+    static readonly string[] StockFunnelJsSha1 =
+    {
+        "a0a6b6d69895a51a126ca153d28e2cceaa4244e8",
+        "39518b96e14f74d76d240c827c95b6a4bd386910",
+        "3e55ee673545a80d438f73e0dc844f6228fd9c7b",
+        "14fab0f6b096f3d6a8a96bf6792b24b3b78a4fea",
+        "28a88ee0d458b5df1acaf9da5c4e1af0a29eb958",
+    };
+    static readonly Regex FunnelJsVersionValueRe = new Regex(@"var\s+GAME_VERSION\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
+    static readonly Regex FunnelJsHostValueRe = new Regex(@"var\s+SERVER_HOST\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
+    static readonly Regex FunnelJsFolderValueRe = new Regex(@"var\s+GAME_FOLDER\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
+
+    // line endings, host, folder and baked version do not count as changes
+    static string NormalizeFunnelJs(string text)
+    {
+        string s = (text ?? "").Replace("\r\n", "\n");
+        s = FunnelJsHostValueRe.Replace(s, "var SERVER_HOST = ''", 1);
+        s = FunnelJsFolderValueRe.Replace(s, "var GAME_FOLDER = ''", 1);
+        s = FunnelJsVersionValueRe.Replace(s, "var GAME_VERSION = '__BAKED_GAME_VERSION__'", 1);
+        return s;
+    }
+
+    static bool IsStockFunnelJs(string text)
+    {
+        using (var sha = System.Security.Cryptography.SHA1.Create())
+        {
+            byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(NormalizeFunnelJs(text)));
+            var hex = new System.Text.StringBuilder(hash.Length * 2);
+            foreach (byte b in hash)
+                hex.Append(b.ToString("x2"));
+            return System.Array.IndexOf(StockFunnelJsSha1, hex.ToString()) >= 0;
+        }
+    }
+
+    static int FunnelJsVersion(string text)
+    {
+        Match m = FunnelJsVersionRe.Match(text ?? "");
+        return m.Success && int.TryParse(m.Groups[1].Value, out int v) ? v : 1;
+    }
+
+    static string FunnelJsValue(Regex re, string text)
+    {
+        Match m = re.Match(text ?? "");
+        return m.Success && m.Groups[1].Value.Length > 0 ? m.Groups[1].Value : null;
+    }
+
+    /// <summary>
+    /// The template's funnel.js is copied once, so a package update would not reach it. If the project's copy is
+    /// older than the package template, replace it and put its SERVER_HOST / GAME_FOLDER back. The old file is kept
+    /// in Library/BetterAnalytics (not in the template folder: that one is copied into every build).
+    /// </summary>
+    static bool UpgradeIfOutdated(string src, string dst)
+    {
+        try
+        {
+            string current = File.ReadAllText(dst);
+            string template = File.ReadAllText(src);
+            int have = FunnelJsVersion(current);
+            int want = FunnelJsVersion(template);
+            if (have >= want)
+                return false;
+            if (!IsStockFunnelJs(current))
+            {
+                if (!SessionState.GetBool("BetterAnalytics.CustomFunnelWarned:" + dst, false))
+                {
+                    SessionState.SetBool("BetterAnalytics.CustomFunnelWarned:" + dst, true);
+                    Debug.LogWarning("[BetterAnalytics] funnel.js in the WebGL template was changed by hand, so it is not " +
+                                     "replaced automatically. It does not send gameplay start (C2P): call " +
+                                     "AnalyticsFunnel.Instance.GameplayStart() at the first gameplay start, or merge the new " +
+                                     "template (Reinstall funnel.js) and re-apply your changes.\n" + dst);
+                }
+                return false;
+            }
+
+            string host = FunnelJsValue(FunnelJsHostRe, current);
+            string folder = FunnelJsValue(FunnelJsFolderRe, current);
+            string templateName = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(dst)));
+            string backupDir = Path.Combine(Path.GetFullPath(Path.Combine(Application.dataPath, "..")), "Library", "BetterAnalytics");
+            Directory.CreateDirectory(backupDir);
+            File.WriteAllText(Path.Combine(backupDir, $"funnel.js.{templateName}.v{have}.bak"), current);
+
+            string next = template;
+            if (host != null)
+                next = FunnelJsHostValueRe.Replace(next, "var SERVER_HOST = '" + host.Replace("'", "") + "'", 1);
+            if (folder != null)
+                next = FunnelJsFolderValueRe.Replace(next, "var GAME_FOLDER = '" + folder.Replace("'", "") + "'", 1);
+            File.WriteAllText(dst, next);
+            Debug.Log($"[BetterAnalytics] funnel.js updated v{have} → v{want} (gameplay start for C2P). " +
+                      $"SERVER_HOST = {host ?? "(empty)"}, GAME_FOLDER = {folder ?? "(empty)"}.\n{dst}");
+            return true;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning("[BetterAnalytics] funnel.js update skipped: " + e.Message);
+            return false;
+        }
     }
 
     public static string IndexHtmlPath
@@ -255,5 +394,17 @@ public static class HtmlFunnelWebGLInstaller
         if (info != null && !string.IsNullOrEmpty(info.resolvedPath))
             return info.resolvedPath;
         return Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+    }
+}
+
+/// <summary>A WebGL build always ships the package's current funnel.js (keeps SERVER_HOST / GAME_FOLDER).</summary>
+class HtmlFunnelBuildCheck : UnityEditor.Build.IPreprocessBuildWithReport
+{
+    public int callbackOrder => 0;
+
+    public void OnPreprocessBuild(UnityEditor.Build.Reporting.BuildReport report)
+    {
+        if (report.summary.platform == BuildTarget.WebGL)
+            HtmlFunnelWebGLInstaller.UpgradeTemplateIfOutdated();
     }
 }

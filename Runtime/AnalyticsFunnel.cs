@@ -24,6 +24,7 @@ public class AnalyticsFunnel : MonoBehaviour
 
     string sessionId = "";
     static bool gameReadySent;
+    static bool gameplayStartSent;
 
     [Serializable]
     public class FunnelPayload
@@ -98,6 +99,22 @@ public class AnalyticsFunnel : MonoBehaviour
         {
             Debug.LogWarning($"[AnalyticsFunnel] Skip send: {e.Message}");
         }
+    }
+
+    /// <summary>
+    /// First gameplay start of this launch → HTML_ / gameplay_start (C2P in the admin). Safe to call on every
+    /// level start: only the first call counts. On WebGL funnel.js already catches PokiSDK.gameplayStart,
+    /// the CrazyGames SDK gameplayStart, Yandex GameplayAPI.start and Playgama Bridge gameplay_started /
+    /// level_started, so call this only if the game starts gameplay some other way.
+    /// </summary>
+    public void GameplayStart()
+    {
+        if (gameplayStartSent)
+            return;
+        gameplayStartSent = true;
+        if (HtmlFunnelJs.MarkGameplayStart())
+            return;
+        SetFunnel("HTML_", "gameplay_start");
     }
 
     /// <summary>Overload for int checkpoints.</summary>

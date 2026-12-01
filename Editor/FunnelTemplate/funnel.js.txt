@@ -6,6 +6,9 @@
     var FUNNEL_NAME = 'HTML_';
     var PHP_FILE = 'funnel.php';
     var GAME_VERSION = '__BAKED_GAME_VERSION__';
+    // Template revision. The editor replaces an older funnel.js in the WebGL template and keeps
+    // SERVER_HOST / GAME_FOLDER. 2 = gameplay_start for C2P (BetterAnalytics 1.9.0).
+    var FUNNEL_JS_VERSION = 2;
 
     if (window.__htmlFunnelInited) return;
     window.__htmlFunnelInited = true;
@@ -29,6 +32,8 @@
     var startOk = false;
     var startInFlight = false;
     var loadedSent = false;
+    var gameplaySent = false;
+    var gameplayPolls = 0;
     var playerContextReady = false;
     var startedAt = Date.now();
 
@@ -298,6 +303,92 @@
         }, 150);
     }
 
+    // First gameplay start of this page → HTML_ / gameplay_start, once. The admin's C2P is the share of
+    // start_loading sessions that reach it. Sent after start_loading, like loaded.
+    function markGameplayStart(source) {
+        if (gameplaySent) return;
+        gameplaySent = true;
+        var sec = elapsedSec();
+        logFunnel('gameplay start in ' + formatLoadSec(sec) + 's', source ? '(' + source + ')' : '');
+        function sendGameplay() {
+            send('gameplay_start', { duration: sec });
+        }
+        if (startOk) {
+            sendGameplay();
+            return;
+        }
+        sendStartLoading();
+        var waited = 0;
+        var timer = setInterval(function () {
+            waited += 150;
+            if (startOk || waited >= 3000) {
+                clearInterval(timer);
+                sendGameplay();
+            }
+        }, 150);
+    }
+
+    // Wraps obj[name] so that a call marks gameplay start (filter decides by arguments), then runs the original.
+    function hookGameplayMethod(obj, name, source, filter) {
+        try {
+            if (!obj || typeof obj[name] !== 'function') return;
+            if (obj[name].__htmlFunnelGameplay) return;
+            var orig = obj[name];
+            var wrapped = function () {
+                try {
+                    if (!filter || filter(arguments)) markGameplayStart(source);
+                } catch (e) { /* ignore */ }
+                return orig.apply(this, arguments);
+            };
+            wrapped.__htmlFunnelGameplay = true;
+            obj[name] = wrapped;
+        } catch (e2) { /* frozen or read-only SDK object */ }
+    }
+
+    function isGameplayMessage(args) {
+        var m = String((args && args[0]) || '').toLowerCase();
+        return m === 'gameplay_started' || m === 'level_started';
+    }
+
+    function hookYandexGameplay(sdk) {
+        try {
+            if (sdk && sdk.features && sdk.features.GameplayAPI)
+                hookGameplayMethod(sdk.features.GameplayAPI, 'start', 'yandex');
+        } catch (e) { /* ignore */ }
+    }
+
+    // SDKs load after this script, so look for them until the first gameplay start:
+    // Poki, CrazyGames, Yandex directly, and Playgama Bridge (gameplay_started / level_started).
+    function hookGameplay() {
+        if (gameplaySent) return;
+        hookGameplayMethod(window.PokiSDK, 'gameplayStart', 'poki');
+        try {
+            var cg = window.CrazyGames && window.CrazyGames.SDK;
+            if (cg && cg.game) hookGameplayMethod(cg.game, 'gameplayStart', 'crazygames');
+        } catch (e) { /* ignore */ }
+        try {
+            if (window.bridge && bridge.platform)
+                hookGameplayMethod(bridge.platform, 'sendMessage', 'bridge', isGameplayMessage);
+        } catch (e2) { /* ignore */ }
+        hookYandexGameplay(window.ysdk);
+        try {
+            if (window.YaGames && typeof YaGames.init === 'function' && !YaGames.init.__htmlFunnelHooked) {
+                var origInit = YaGames.init;
+                YaGames.init = function () {
+                    var result = origInit.apply(this, arguments);
+                    try {
+                        if (result && typeof result.then === 'function')
+                            result.then(function (sdk) { hookYandexGameplay(sdk); }, function () { /* ignore */ });
+                    } catch (e3) { /* ignore */ }
+                    return result;
+                };
+                YaGames.init.__htmlFunnelHooked = true;
+            }
+        } catch (e4) { /* ignore */ }
+        gameplayPolls++;
+        setTimeout(hookGameplay, gameplayPolls < 240 ? 250 : 2000);
+    }
+
     function onPlayerContextReady() {
         if (playerContextReady) {
             sendStartLoading();
@@ -398,6 +489,10 @@
         getElapsedSec: elapsedSec,
         getStartedAt: function () { return startedAt; },
         logGameReady: logGameReady,
+        // call it yourself if the game starts gameplay without Poki / CrazyGames / Yandex / Playgama Bridge
+        gameplayStart: function (source) { markGameplayStart(source || 'manual'); },
+        isGameplayStarted: function () { return gameplaySent; },
+        version: FUNNEL_JS_VERSION,
         gameFolder: GAME_FOLDER,
         serverHost: SERVER_HOST,
         gameVersion: gameVersion
@@ -411,4 +506,5 @@
         sendStartLoading();
     }, 1200);
     watch();
+    hookGameplay();
 })();

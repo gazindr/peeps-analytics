@@ -31,6 +31,17 @@ mergeInto(LibraryManager.library, {
         return 0;
     },
 
+    // 1 = funnel.js took it (it sends HTML_ / gameplay_start once per page), 0 = old funnel.js or none
+    HtmlFunnel_GameplayStart: function () {
+        try {
+            if (window.funnel && typeof window.funnel.gameplayStart === 'function') {
+                window.funnel.gameplayStart('unity');
+                return 1;
+            }
+        } catch (e) { /* ignore */ }
+        return 0;
+    },
+
     HtmlFunnel_LogGameReady: function (sec) {
         try {
             if (window.funnel && typeof window.funnel.logGameReady === 'function') {
