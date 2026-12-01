@@ -7,8 +7,9 @@
     var PHP_FILE = 'funnel.php';
     var GAME_VERSION = '__BAKED_GAME_VERSION__';
     // Template revision. The editor replaces an older funnel.js in the WebGL template and keeps
-    // SERVER_HOST / GAME_FOLDER. 2 = gameplay_start for C2P (BetterAnalytics 1.9.0).
-    var FUNNEL_JS_VERSION = 2;
+    // SERVER_HOST / GAME_FOLDER. 2 = gameplay_start for C2P (BetterAnalytics 1.9.0),
+    // 3 = Playgama Bridge is only touched after initialize() (1.9.1).
+    var FUNNEL_JS_VERSION = 3;
 
     if (window.__htmlFunnelInited) return;
     window.__htmlFunnelInited = true;
@@ -366,8 +367,12 @@
             var cg = window.CrazyGames && window.CrazyGames.SDK;
             if (cg && cg.game) hookGameplayMethod(cg.game, 'gameplayStart', 'crazygames');
         } catch (e) { /* ignore */ }
+        // Playgama Bridge Unity SDK: the game calls window.sendMessageToPlatform('level_started' / 'gameplay_started')
+        hookGameplayMethod(window, 'sendMessageToPlatform', 'bridge', isGameplayMessage);
         try {
-            if (window.bridge && bridge.platform)
+            // Bridge modules log «Before using the SDK you must initialize it» when touched before initialize(),
+            // and on Poki that ends up in the error report. isInitialized is a plain getter.
+            if (window.bridge && bridge.isInitialized === true && bridge.platform)
                 hookGameplayMethod(bridge.platform, 'sendMessage', 'bridge', isGameplayMessage);
         } catch (e2) { /* ignore */ }
         hookYandexGameplay(window.ysdk);

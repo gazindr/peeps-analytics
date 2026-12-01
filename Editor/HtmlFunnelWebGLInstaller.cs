@@ -134,8 +134,8 @@ public static class HtmlFunnelWebGLInstaller
     static readonly Regex FunnelJsHostRe = new Regex(@"var\s+SERVER_HOST\s*=\s*['""]([^'""]*)['""]", RegexOptions.CultureInvariant);
     static readonly Regex FunnelJsFolderRe = new Regex(@"var\s+GAME_FOLDER\s*=\s*['""]([^'""]*)['""]", RegexOptions.CultureInvariant);
 
-    // SHA-1 of every funnel.js template the package shipped before FUNNEL_JS_VERSION, normalized by NormalizeFunnelJs
-    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad). Only such untouched copies are replaced automatically.
+    // SHA-1 of every funnel.js template the package shipped before the current one, normalized by NormalizeFunnelJs
+    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad, v1.9.0). Only such untouched copies are replaced automatically.
     static readonly string[] StockFunnelJsSha1 =
     {
         "a0a6b6d69895a51a126ca153d28e2cceaa4244e8",
@@ -143,6 +143,7 @@ public static class HtmlFunnelWebGLInstaller
         "3e55ee673545a80d438f73e0dc844f6228fd9c7b",
         "14fab0f6b096f3d6a8a96bf6792b24b3b78a4fea",
         "28a88ee0d458b5df1acaf9da5c4e1af0a29eb958",
+        "0bf723abfabddf19dad96817e116cc3f8b173747",
     };
     static readonly Regex FunnelJsVersionValueRe = new Regex(@"var\s+GAME_VERSION\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
     static readonly Regex FunnelJsHostValueRe = new Regex(@"var\s+SERVER_HOST\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
