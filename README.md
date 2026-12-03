@@ -26,6 +26,28 @@ https://github.com/gazindr/peeps-analytics.git
 
 Так воронка стартует до Unity. Нужен WebGL Template проекта (`Assets/WebGLTemplates/...`, в Player Settings).
 
+## Подключение через ИИ
+
+В репозитории есть скилл [`Skills~/peeps-analytics-setup/SKILL.md`](Skills~/peeps-analytics-setup/SKILL.md).
+По нему любая ИИ подключит всё по шагам:
+- пакет;
+- Host и Game Folder;
+- объект Analytics;
+- WebGL-шаблон с `funnel.js`;
+- Remote Config;
+- gameplay start (C2P);
+- воронки уровней;
+- проверку.
+
+Как дать скилл своей ИИ:
+- **Claude Code:** скопируй папку `peeps-analytics-setup` в `.claude/skills/` проекта или в
+  `~/.claude/skills/` и попроси «подключи peeps-analytics».
+- **Cursor и другие:** дай ссылку на файл
+  `https://github.com/gazindr/peeps-analytics/blob/main/Skills~/peeps-analytics-setup/SKILL.md` или вставь его
+  текст в чат и попроси подключить проект по нему.
+
+Папка `Skills~` в Unity не импортируется.
+
 ## Что внутри
 
 | Часть | Назначение |
