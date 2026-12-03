@@ -21,7 +21,28 @@ public static class HtmlFunnelJs
 
     [DllImport("__Internal")]
     static extern int HtmlFunnel_GameplayStart();
+
+    [DllImport("__Internal")]
+    static extern int HtmlFunnel_AdEvent(string type, string adEvent, string reason);
 #endif
+
+    /// <summary>
+    /// Ad event through funnel.js (ADS_, BetterAnalytics 1.10.0). False without funnel.js or with an older one.
+    /// </summary>
+    public static bool AdEvent(string type, string adEvent, string reason)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        try
+        {
+            return HtmlFunnel_AdEvent(type ?? "", adEvent ?? "", reason ?? "") == 1;
+        }
+        catch
+        {
+            // Plugin missing or template without funnel.js
+        }
+#endif
+        return false;
+    }
 
     /// <summary>
     /// Tells funnel.js about the first gameplay start. True when funnel.js sends HTML_ / gameplay_start itself;

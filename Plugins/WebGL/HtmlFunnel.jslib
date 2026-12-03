@@ -42,6 +42,15 @@ mergeInto(LibraryManager.library, {
         return 0;
     },
 
+    // 1 = funnel.js sent the ad event (ADS_, BetterAnalytics 1.10.0), 0 = funnel.js older than that or none
+    HtmlFunnel_AdEvent: function (type, adEvent, reason) {
+        try {
+            if (window.funnel && typeof window.funnel.ad === 'function')
+                return window.funnel.ad(UTF8ToString(type), UTF8ToString(adEvent), UTF8ToString(reason)) ? 1 : 0;
+        } catch (e) { /* ignore */ }
+        return 0;
+    },
+
     HtmlFunnel_LogGameReady: function (sec) {
         try {
             if (window.funnel && typeof window.funnel.logGameReady === 'function') {

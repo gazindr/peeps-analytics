@@ -117,6 +117,20 @@ public class AnalyticsFunnel : MonoBehaviour
         SetFunnel("HTML_", "gameplay_start");
     }
 
+    /// <summary>
+    /// Ad event for the admin's «Реклама» cards (WebGL, funnel.js from BetterAnalytics 1.10.0). funnel.js already
+    /// catches ads of Playgama Bridge, PokiSDK, the Yandex SDK and the CrazyGames SDK, so call this only for ads
+    /// that go some other way, or they count twice.
+    /// type: "interstitial" | "rewarded" | "banner";
+    /// adEvent: "request" (asked for an ad), "shown" (it opened), "rewarded" (reward granted),
+    /// "failed" (the platform showed no ad), "skipped" (the SDK refused before asking the platform).
+    /// </summary>
+    public void AdEvent(string type, string adEvent, string reason = "")
+    {
+        if (!HtmlFunnelJs.AdEvent(type, adEvent, reason) && Debug.isDebugBuild)
+            Debug.Log($"[AnalyticsFunnel] Ad event {type}.{adEvent} not sent: needs WebGL and funnel.js 1.10.0+");
+    }
+
     /// <summary>Overload for int checkpoints.</summary>
     public void SetFunnel(string name, int checkpointNumber)
     {

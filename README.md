@@ -36,6 +36,7 @@ https://github.com/gazindr/peeps-analytics.git
 - WebGL-шаблон с `funnel.js`;
 - Remote Config;
 - gameplay start (C2P);
+- рекламу;
 - воронки уровней;
 - проверку.
 
@@ -54,7 +55,7 @@ https://github.com/gazindr/peeps-analytics.git
 | --- | --- |
 | `AnalyticsManager` | heartbeat, playtime, FPS, кастомные события → `analytics.php`. На старте шлёт `HTML_ / gameready` |
 | `AnalyticsFunnel` | `SetFunnel("Level1", 1)` → `funnel.php`. `gameready` считает время от того же старта, что и `gameloading` |
-| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P) |
+| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P), с 1.10.0 — события рекламы |
 | `HtmlFunnel.jslib` | общий `player_id` у HTML и C# |
 | `RemoteConfigLoader` | только получает флаги |
 | `RemoteConfigActions` | закрытый скрипт игры: читает лоадер и применяет флаги |
@@ -85,6 +86,35 @@ AnalyticsFunnel.Instance.GameplayStart(); // можно на каждом ста
 ```
 
 Обновление пакета само заменит `funnel.js` в шаблонах `Assets/WebGLTemplates/*`, если файл не правили руками (Host и Game Folder сохраняются, старый файл — в `Library/BetterAnalytics`). Изменённый вручную `funnel.js` не трогается: в консоли будет предупреждение — перенеси правки в новый шаблон (**Reinstall funnel.js**) или вызывай `GameplayStart()` из игры.
+
+## Реклама
+
+С 1.10.0 `funnel.js` сам шлёт события рекламы. По ним в админке строятся карточки «Вызовы рекламы» и «Реклама не показана».
+Перехватываются:
+
+- Playgama Bridge — состояния `interstitial` / `rewarded` / `banner`;
+- `PokiSDK.commercialBreak()` / `rewardedBreak()`;
+- Yandex `ysdk.adv.showFullscreenAdv()` / `showRewardedVideo()`;
+- CrazyGames `SDK.ad.requestAd()`.
+
+На странице с Playgama Bridge считается только Bridge: он сам вызывает SDK площадки. Каждый показ даёт `request`,
+потом `shown` (у реварда ещё `rewarded`) или:
+
+- `failed` — площадку спросили, реклама не показалась: ошибка, нет рекламы, блокировщик, лимит площадки;
+- `skipped` — SDK отказал сам, не спрашивая площадку. Например, у Bridge не прошла пауза между интерстишлами.
+
+«Реклама не показана» = `failed / (request − skipped)`.
+
+Реклама мимо этих SDK — события из игры (только WebGL с `funnel.js` 1.10.0+):
+
+```csharp
+AnalyticsFunnel.Instance.AdEvent("rewarded", "request");
+AnalyticsFunnel.Instance.AdEvent("rewarded", "shown");
+AnalyticsFunnel.Instance.AdEvent("rewarded", "rewarded");
+AnalyticsFunnel.Instance.AdEvent("rewarded", "failed", "no_fill");
+```
+
+Сервер принимает их в `Games/<папка>/funnel.php` (`funnel_name` = `ADS_`). В список воронок они не попадают.
 
 ## Remote Config
 

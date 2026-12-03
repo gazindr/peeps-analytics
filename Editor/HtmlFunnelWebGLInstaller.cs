@@ -135,7 +135,8 @@ public static class HtmlFunnelWebGLInstaller
     static readonly Regex FunnelJsFolderRe = new Regex(@"var\s+GAME_FOLDER\s*=\s*['""]([^'""]*)['""]", RegexOptions.CultureInvariant);
 
     // SHA-1 of every funnel.js template the package shipped before the current one, normalized by NormalizeFunnelJs
-    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad, v1.9.0). Only such untouched copies are replaced automatically.
+    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad, v1.9.0, v1.9.1 = v1.9.2). Only such untouched copies are
+    // replaced automatically.
     static readonly string[] StockFunnelJsSha1 =
     {
         "a0a6b6d69895a51a126ca153d28e2cceaa4244e8",
@@ -144,6 +145,7 @@ public static class HtmlFunnelWebGLInstaller
         "14fab0f6b096f3d6a8a96bf6792b24b3b78a4fea",
         "28a88ee0d458b5df1acaf9da5c4e1af0a29eb958",
         "0bf723abfabddf19dad96817e116cc3f8b173747",
+        "a66e2856bdae70418157d8dd0bcec1de9cb6c323",
     };
     static readonly Regex FunnelJsVersionValueRe = new Regex(@"var\s+GAME_VERSION\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
     static readonly Regex FunnelJsHostValueRe = new Regex(@"var\s+SERVER_HOST\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
@@ -204,9 +206,11 @@ public static class HtmlFunnelWebGLInstaller
                 {
                     SessionState.SetBool("BetterAnalytics.CustomFunnelWarned:" + dst, true);
                     Debug.LogWarning("[BetterAnalytics] funnel.js in the WebGL template was changed by hand, so it is not " +
-                                     "replaced automatically. It does not send gameplay start (C2P): call " +
-                                     "AnalyticsFunnel.Instance.GameplayStart() at the first gameplay start, or merge the new " +
-                                     "template (Reinstall funnel.js) and re-apply your changes.\n" + dst);
+                                     $"replaced automatically (template {have}, package {want}). " +
+                                     (have < 2 ? "It does not send gameplay start (C2P): call AnalyticsFunnel.Instance.GameplayStart() " +
+                                                 "at the first gameplay start. " : "") +
+                                     (have < 4 ? "It does not send ad events (the admin's «Реклама» cards). " : "") +
+                                     "Merge the new template (Reinstall funnel.js) and re-apply your changes.\n" + dst);
                 }
                 return false;
             }

@@ -8,8 +8,8 @@
     var GAME_VERSION = '__BAKED_GAME_VERSION__';
     // Template revision. The editor replaces an older funnel.js in the WebGL template and keeps
     // SERVER_HOST / GAME_FOLDER. 2 = gameplay_start for C2P (BetterAnalytics 1.9.0),
-    // 3 = Playgama Bridge is only touched after initialize() (1.9.1).
-    var FUNNEL_JS_VERSION = 3;
+    // 3 = Playgama Bridge is only touched after initialize() (1.9.1), 4 = ad events ADS_ (1.10.0).
+    var FUNNEL_JS_VERSION = 4;
 
     if (window.__htmlFunnelInited) return;
     window.__htmlFunnelInited = true;
@@ -199,6 +199,15 @@
             started_at: startedAt
         };
         if (extra && typeof extra === 'object') {
+            // ad events: funnel ADS_ plus their own fields (funnel.php hands them to ads_ingest, not the funnel)
+            if (extra.funnel) payload.funnel_name = String(extra.funnel);
+            if (extra.fields && typeof extra.fields === 'object') {
+                for (var field in extra.fields) {
+                    if (!Object.prototype.hasOwnProperty.call(extra.fields, field)) continue;
+                    var value = extra.fields[field];
+                    if (value !== '' && value != null) payload[field] = value;
+                }
+            }
             if (typeof extra.gameloading === 'number' && isFinite(extra.gameloading) && extra.gameloading > 0)
                 payload.gameloading = Math.round(extra.gameloading * 10) / 10;
             if (typeof extra.gameready === 'number' && isFinite(extra.gameready) && extra.gameready > 0)
@@ -376,22 +385,319 @@
                 hookGameplayMethod(bridge.platform, 'sendMessage', 'bridge', isGameplayMessage);
         } catch (e2) { /* ignore */ }
         hookYandexGameplay(window.ysdk);
+        hookYaGamesInit();
+        gameplayPolls++;
+        setTimeout(hookGameplay, gameplayPolls < 240 ? 250 : 2000);
+    }
+
+    // YaGames.init() resolves the Yandex SDK: its GameplayAPI (C2P) and, without the Bridge, its ads.
+    function hookYaGamesInit() {
         try {
             if (window.YaGames && typeof YaGames.init === 'function' && !YaGames.init.__htmlFunnelHooked) {
                 var origInit = YaGames.init;
                 YaGames.init = function () {
                     var result = origInit.apply(this, arguments);
                     try {
-                        if (result && typeof result.then === 'function')
-                            result.then(function (sdk) { hookYandexGameplay(sdk); }, function () { /* ignore */ });
+                        if (result && typeof result.then === 'function') {
+                            result.then(function (sdk) {
+                                hookYandexGameplay(sdk);
+                                if (!window.bridge) hookYandexAds(sdk);
+                            }, function () { /* ignore */ });
+                        }
                     } catch (e3) { /* ignore */ }
                     return result;
                 };
                 YaGames.init.__htmlFunnelHooked = true;
             }
         } catch (e4) { /* ignore */ }
-        gameplayPolls++;
-        setTimeout(hookGameplay, gameplayPolls < 240 ? 250 : 2000);
+    }
+
+    // ---------- Ads (BetterAnalytics 1.10.0) ----------
+    // Every ad the game asks for goes to funnel.php as ADS_ / <type>.<event> (the admin's «Реклама» cards; the
+    // server keeps it out of the funnels): request, then shown (+ rewarded), or failed / skipped.
+    //   failed  — the platform was asked and no ad played (error, no fill, adblock, platform limit);
+    //   skipped — the SDK refused before asking the platform: Playgama Bridge fails synchronously inside show()
+    //             on its delay between interstitials, the initial delay or an unsupported type.
+    // Sources: Playgama Bridge state events; on pages without the Bridge PokiSDK commercialBreak / rewardedBreak,
+    // Yandex ysdk.adv and CrazyGames SDK ad.requestAd (the Bridge calls these itself, so they count only without it).
+    // Anything else: window.funnel.ad(type, event[, reason]) or AnalyticsFunnel.Instance.AdEvent from C#.
+    var AD_TYPES = { interstitial: true, rewarded: true, banner: true };
+    var AD_EVENTS = { request: true, shown: true, failed: true, skipped: true, rewarded: true };
+    var AD_EVENTS_MAX = 600; // per page
+    var adEventsSent = 0;
+    var adCurrent = {};
+    var bridgeAdsHooked = false;
+    var adsPolls = 0;
+
+    function cleanToken(value, max) {
+        var s = String(value == null ? '' : value).trim();
+        if (!s || s.length > max || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(s)) return '';
+        return s;
+    }
+
+    function sendAdEvent(type, event, info) {
+        if (!AD_TYPES[type] || !AD_EVENTS[event]) return false;
+        if (adEventsSent >= AD_EVENTS_MAX) return false;
+        adEventsSent++;
+        info = info || {};
+        logFunnel('ad', type, event, info.reason || '', info.sdk ? '(' + info.sdk + ')' : '');
+        send(type + '.' + event, {
+            funnel: 'ADS_',
+            fields: {
+                ad_type: type,
+                ad_event: event,
+                reason: cleanToken(info.reason, 32),
+                placement: cleanToken(info.placement, 64),
+                sdk: cleanToken(info.sdk, 16)
+            }
+        });
+        return true;
+    }
+
+    // One ad of a type at a time: request → shown / failed / skipped, then done.
+    function adStart(type, sdk, placement) {
+        var prev = adCurrent[type];
+        if (prev && !prev.done) adFail(prev, 'no_result', true); // no callback ever came: it did not play
+        var a = { type: type, sdk: sdk, placement: placement || '', shown: false, rewarded: false, done: false, sync: true };
+        adCurrent[type] = a;
+        sendAdEvent(type, 'request', a);
+        // a failure before this microtask came from inside the show call itself = refused by the SDK
+        try {
+            Promise.resolve().then(function () { a.sync = false; });
+        } catch (e) {
+            a.sync = false;
+        }
+        return a;
+    }
+
+    function adShown(a) {
+        if (!a || a.shown) return;
+        a.shown = true;
+        sendAdEvent(a.type, 'shown', a);
+        if (a.type === 'banner') a.done = true;
+    }
+
+    function adReward(a) {
+        if (!a || a.rewarded) return;
+        a.rewarded = true;
+        sendAdEvent(a.type, 'rewarded', a);
+    }
+
+    function adFail(a, reason, platformFailed) {
+        if (!a || a.done) return;
+        a.done = true;
+        if (a.shown) return;
+        a.reason = reason || '';
+        sendAdEvent(a.type, a.sync && !platformFailed ? 'skipped' : 'failed', a);
+    }
+
+    // closed / finished: an ad that never opened did not play
+    function adEnd(a, reason) {
+        if (!a || a.done) return;
+        if (!a.shown) {
+            adFail(a, reason || 'not_shown', true);
+            return;
+        }
+        a.done = true;
+    }
+
+    function onBridgeAdState(type, state) {
+        var s = String(state || '').toLowerCase();
+        if (s === 'loading') {
+            adStart(type, 'bridge');
+            return;
+        }
+        var a = adCurrent[type];
+        if (!a || a.sdk !== 'bridge') return;
+        if (s === 'opened' || s === 'shown') adShown(a);
+        else if (s === 'rewarded') adReward(a);
+        else if (s === 'failed') adFail(a, ''); // the Bridge gives no reason
+        else if (s === 'closed' || s === 'hidden') adEnd(a, 'closed');
+    }
+
+    // Bridge modules may be touched only after initialize() (see hookGameplay)
+    function hookBridgeAds() {
+        if (bridgeAdsHooked) return;
+        try {
+            if (!window.bridge || bridge.isInitialized !== true) return;
+            var adv = bridge.advertisement;
+            if (!adv || typeof adv.on !== 'function') return;
+            adv.on('interstitial_state_changed', function (s) { onBridgeAdState('interstitial', s); });
+            adv.on('rewarded_state_changed', function (s) { onBridgeAdState('rewarded', s); });
+            adv.on('banner_state_changed', function (s) { onBridgeAdState('banner', s); });
+            bridgeAdsHooked = true;
+            logFunnel('ads: Playgama Bridge');
+        } catch (e) { /* ignore */ }
+    }
+
+    // The Bridge reports its own ads and calls the platform SDKs itself: no direct counting on its pages.
+    function directAdsOff() {
+        return !!window.bridge;
+    }
+
+    function wrapAdMethod(obj, name, wrap) {
+        try {
+            if (!obj || typeof obj[name] !== 'function' || obj[name].__htmlFunnelAds) return;
+            var orig = obj[name];
+            var wrapped = function () { return wrap(orig, this, arguments); };
+            wrapped.__htmlFunnelAds = true;
+            obj[name] = wrapped;
+        } catch (e) { /* frozen or read-only SDK object */ }
+    }
+
+    function callTracked(a, orig, self, args) {
+        try {
+            return orig.apply(self, args);
+        } catch (e) {
+            adFail(a, 'exception', true);
+            throw e;
+        }
+    }
+
+    function afterPromise(p, onDone, onError) {
+        try {
+            if (p && typeof p.then === 'function') p.then(onDone, onError);
+        } catch (e) { /* ignore */ }
+    }
+
+    function chainCallback(orig, mine) {
+        return function () {
+            try { mine.apply(null, arguments); } catch (e) { /* ignore */ }
+            if (typeof orig === 'function') return orig.apply(this, arguments);
+        };
+    }
+
+    // Poki: commercialBreak(onStart) / rewardedBreak(onStart) or rewardedBreak({ size, onStart }); onStart = the ad
+    // opened, the promise resolves when it is over (rewardedBreak: true = reward).
+    function pokiArgs(args, a) {
+        var list = Array.prototype.slice.call(args);
+        var first = list[0];
+        if (first == null || typeof first === 'function') {
+            list[0] = chainCallback(first, function () { adShown(a); });
+        } else if (typeof first === 'object') {
+            var copy = {};
+            for (var k in first) copy[k] = first[k];
+            copy.onStart = chainCallback(first.onStart, function () { adShown(a); });
+            list[0] = copy;
+        }
+        return list;
+    }
+
+    function pokiNoAdReason() {
+        try {
+            if (window.PokiSDK && typeof PokiSDK.isAdBlocked === 'function' && PokiSDK.isAdBlocked() === true) return 'adblock';
+        } catch (e) { /* ignore */ }
+        return 'not_shown';
+    }
+
+    function hookPokiAds(sdk) {
+        wrapAdMethod(sdk, 'commercialBreak', function (orig, self, args) {
+            if (directAdsOff()) return orig.apply(self, args);
+            var a = adStart('interstitial', 'poki');
+            var p = callTracked(a, orig, self, pokiArgs(args, a));
+            afterPromise(p, function () { adEnd(a, pokiNoAdReason()); }, function () { adFail(a, 'error', true); });
+            return p;
+        });
+        wrapAdMethod(sdk, 'rewardedBreak', function (orig, self, args) {
+            if (directAdsOff()) return orig.apply(self, args);
+            var a = adStart('rewarded', 'poki');
+            var p = callTracked(a, orig, self, pokiArgs(args, a));
+            afterPromise(p, function (withReward) {
+                if (withReward === true) {
+                    adShown(a);
+                    adReward(a);
+                }
+                adEnd(a, pokiNoAdReason());
+            }, function () { adFail(a, 'error', true); });
+            return p;
+        });
+    }
+
+    // Yandex: adv.showFullscreenAdv / showRewardedVideo({ callbacks }) — our callbacks run first, then the game's.
+    function yandexArgs(args, mine) {
+        var list = Array.prototype.slice.call(args);
+        var opts = list[0] && typeof list[0] === 'object' ? list[0] : {};
+        var copy = {};
+        for (var k in opts) copy[k] = opts[k];
+        var cbs = opts.callbacks && typeof opts.callbacks === 'object' ? opts.callbacks : {};
+        var next = {};
+        for (var c in cbs) next[c] = cbs[c];
+        for (var name in mine) next[name] = chainCallback(cbs[name], mine[name]);
+        copy.callbacks = next;
+        list[0] = copy;
+        return list;
+    }
+
+    function hookYandexAds(sdk) {
+        var adv = null;
+        try { adv = sdk && sdk.adv; } catch (e) { adv = null; }
+        if (!adv) return;
+        wrapAdMethod(adv, 'showFullscreenAdv', function (orig, self, args) {
+            if (directAdsOff()) return orig.apply(self, args);
+            var a = adStart('interstitial', 'yandex');
+            return callTracked(a, orig, self, yandexArgs(args, {
+                onOpen: function () { adShown(a); },
+                onClose: function (wasShown) {
+                    if (wasShown) adShown(a);
+                    adEnd(a, 'not_shown');
+                },
+                onError: function () { adFail(a, 'error', true); },
+                onOffline: function () { adFail(a, 'offline', true); }
+            }));
+        });
+        wrapAdMethod(adv, 'showRewardedVideo', function (orig, self, args) {
+            if (directAdsOff()) return orig.apply(self, args);
+            var a = adStart('rewarded', 'yandex');
+            return callTracked(a, orig, self, yandexArgs(args, {
+                onOpen: function () { adShown(a); },
+                onRewarded: function () {
+                    adShown(a);
+                    adReward(a);
+                },
+                onClose: function () { adEnd(a, 'not_shown'); },
+                onError: function () { adFail(a, 'error', true); }
+            }));
+        });
+    }
+
+    // CrazyGames SDK v3: ad.requestAd('midgame' | 'rewarded', { adStarted, adFinished, adError })
+    function hookCrazyGamesAds() {
+        var ad = null;
+        try { ad = window.CrazyGames && CrazyGames.SDK && CrazyGames.SDK.ad; } catch (e) { ad = null; }
+        if (!ad) return;
+        wrapAdMethod(ad, 'requestAd', function (orig, self, args) {
+            if (directAdsOff()) return orig.apply(self, args);
+            var type = String(args[0] || '') === 'rewarded' ? 'rewarded' : 'interstitial';
+            var a = adStart(type, 'crazygames');
+            var list = Array.prototype.slice.call(args);
+            var cbs = list[1] && typeof list[1] === 'object' ? list[1] : {};
+            var next = {};
+            for (var k in cbs) next[k] = cbs[k];
+            next.adStarted = chainCallback(cbs.adStarted, function () { adShown(a); });
+            next.adFinished = chainCallback(cbs.adFinished, function () {
+                if (type === 'rewarded') adReward(a);
+                adEnd(a, 'not_shown');
+            });
+            next.adError = chainCallback(cbs.adError, function (err) {
+                adFail(a, cleanToken(err && err.code, 32) || 'error', true);
+            });
+            list[1] = next;
+            return callTracked(a, orig, self, list);
+        });
+    }
+
+    // SDKs and the Bridge's initialize() come late: every 250 ms for a minute, then every 2 s for half an hour.
+    function hookAds() {
+        hookBridgeAds();
+        if (!window.bridge) {
+            hookPokiAds(window.PokiSDK);
+            hookYandexAds(window.ysdk);
+            if (window.CrazyGames) hookCrazyGamesAds();
+        }
+        hookYaGamesInit();
+        if (bridgeAdsHooked) return;
+        adsPolls++;
+        if (adsPolls < 240 + 900) setTimeout(hookAds, adsPolls < 240 ? 250 : 2000);
     }
 
     function onPlayerContextReady() {
@@ -497,6 +803,11 @@
         // call it yourself if the game starts gameplay without Poki / CrazyGames / Yandex / Playgama Bridge
         gameplayStart: function (source) { markGameplayStart(source || 'manual'); },
         isGameplayStarted: function () { return gameplaySent; },
+        // ad event from the game itself, for ads that do not go through the Bridge / Poki / Yandex / CrazyGames SDK:
+        // type interstitial | rewarded | banner, event request | shown | failed | skipped | rewarded
+        ad: function (type, event, reason) {
+            return sendAdEvent(String(type || '').toLowerCase(), String(event || '').toLowerCase(), { reason: reason, sdk: 'manual' });
+        },
         version: FUNNEL_JS_VERSION,
         gameFolder: GAME_FOLDER,
         serverHost: SERVER_HOST,
@@ -512,4 +823,5 @@
     }, 1200);
     watch();
     hookGameplay();
+    hookAds();
 })();

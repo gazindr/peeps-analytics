@@ -1,6 +1,6 @@
 ---
 name: peeps-analytics-setup
-description: Подключает Unity-проект к BetterAnalytics (peeps-analytics, пакет com.peeps.analytics, аналитика PeepsGames) целиком — пакет, Host и Game Folder, объект Analytics, WebGL-шаблон с funnel.js, Remote Config, gameplay start (C2P), воронки уровней и проверку. Используй, когда просят подключить, добавить или интегрировать peeps-analytics / BetterAnalytics / аналитику PeepsGames, настроить для неё воронку, remote config или C2P, или проверить, что подключено всё. Подходит любой ИИ: шаги описаны через файлы проекта и меню Unity.
+description: Подключает Unity-проект к BetterAnalytics (peeps-analytics, пакет com.peeps.analytics, аналитика PeepsGames) целиком — пакет, Host и Game Folder, объект Analytics, WebGL-шаблон с funnel.js, Remote Config, gameplay start (C2P), рекламу, воронки уровней и проверку. Используй, когда просят подключить, добавить или интегрировать peeps-analytics / BetterAnalytics / аналитику PeepsGames, настроить для неё воронку, remote config или C2P, или проверить, что подключено всё. Подходит любой ИИ: шаги описаны через файлы проекта и меню Unity.
 ---
 
 # Подключение Unity-проекта к peeps-analytics (BetterAnalytics)
@@ -10,6 +10,7 @@ PeepsGames видны:
 - онлайн, игроки, плейтайм, удержание;
 - время загрузки (Game Loading / Game Ready) и FPS;
 - C2P;
+- реклама: вызовы по типам и доля непоказанной;
 - воронки и «Уровни»;
 - удалённые флаги (Remote Config) и A/B-тесты на них.
 
@@ -44,10 +45,10 @@ PeepsGames видны:
 В `Packages/manifest.json`, в `dependencies`, добавь строку, если её ещё нет:
 
 ```json
-"com.peeps.analytics": "https://github.com/gazindr/peeps-analytics.git#v1.9.2"
+"com.peeps.analytics": "https://github.com/gazindr/peeps-analytics.git#v1.10.0"
 ```
 
-Тег (`#v1.9.2`) — последний релиз из https://github.com/gazindr/peeps-analytics/tags. С тегом сборки
+Тег (`#v1.10.0`) — последний релиз из https://github.com/gazindr/peeps-analytics/tags. С тегом сборки
 воспроизводимы, обновление — смена тега.
 
 Файлы пакета после импорта лежат в `Library/PackageCache/com.peeps.analytics@*/`. **Не правь их**: при
@@ -150,7 +151,31 @@ C2P — доля запусков, которые от начала загруз
 AnalyticsFunnel.Instance?.GameplayStart(); // засчитывается только первый вызов за запуск
 ```
 
-## 7. Воронки: уровни, обучение, магазин
+## 7. Реклама
+
+Карточки «Вызовы рекламы» и «Реклама не показана» в админке строятся из событий, которые `funnel.js` (пакет
+1.10.0 и новее) шлёт сам. Он перехватывает рекламу этих SDK:
+- Playgama Bridge — состояния `interstitial` / `rewarded` / `banner`;
+- `PokiSDK.commercialBreak()` / `rewardedBreak()`;
+- Yandex `ysdk.adv.showFullscreenAdv()` / `showRewardedVideo()`;
+- CrazyGames `SDK.ad.requestAd()`.
+
+Код трогать не нужно. Если на странице есть Playgama Bridge, считается только он: Bridge сам вызывает SDK площадки.
+
+Если реклама идёт мимо этих SDK (своя сеть, нативный плагин), найди её вызовы и добавь события:
+
+```csharp
+AnalyticsFunnel.Instance?.AdEvent("interstitial", "request");   // игра попросила рекламу
+AnalyticsFunnel.Instance?.AdEvent("interstitial", "shown");     // реклама открылась
+AnalyticsFunnel.Instance?.AdEvent("rewarded", "rewarded");      // награда выдана
+AnalyticsFunnel.Instance?.AdEvent("rewarded", "failed", "no_fill"); // площадка ничего не показала
+```
+
+Типы: `interstitial`, `rewarded`, `banner`. События: `request`, `shown`, `rewarded`, `failed` (площадку спросили,
+реклама не показалась), `skipped` (SDK отказал сам, не спрашивая площадку, например пауза между рекламой). Для
+рекламы перечисленных SDK не вызывай: она посчитается дважды.
+
+## 8. Воронки: уровни, обучение, магазин
 
 ```csharp
 AnalyticsFunnel.Instance?.SetFunnel("Level3", "Start");   // текстовый шаг
@@ -173,12 +198,12 @@ AnalyticsFunnel.Instance?.SetFunnel("Level3", 12);        // номер шага
 
   `N` — постоянный номер уровня. Он не должен меняться при перестановке уровней в меню, иначе история
   смешается.
-- **Обучение:** `Tutorial / 1, 2, 3…` — по шагу на каждую подсказку. **Покупки и реклама:** отдельные воронки,
-  например `Shop / Open`, `Shop / Buy_<id>`.
+- **Обучение:** `Tutorial / 1, 2, 3…` — по шагу на каждую подсказку. **Покупки:** отдельные воронки,
+  например `Shop / Open`, `Shop / Buy_<id>`. Рекламу воронками не считай — она считается сама (шаг 7).
 - `AnalyticsManager.Instance.SendCustomEvent(...)` существует, но кастомные флаги админка сейчас не показывает.
   Для событий используй воронки.
 
-## 8. Версия и площадки
+## 9. Версия и площадки
 
 - **Версия.** Player Settings → Version (`Application.version`) уходит с каждым событием, а при сборке
   вшивается в `funnel.js`. Повышай её на каждом релизе: админка сравнивает версии и отмечает выходы на графиках.
@@ -189,18 +214,19 @@ AnalyticsFunnel.Instance?.SetFunnel("Level3", 12);        // номер шага
 - **Playgama Bridge.** Пакет 1.9.1 и новее трогает `bridge` только после `initialize()`, ошибок в консоли
   площадки не будет.
 
-## 9. Проверка
+## 10. Проверка
 
 1. Консоль Unity без ошибок компиляции.
 2. **Play Mode:** в консоли `Analytics inited: https://<host>/Games/<folder>/analytics.php`.
 3. **WebGL-сборка в браузере.** В консоли `[HTML funnel] … game loaded … game ready`. В сети запросы:
    - `funnel.php`: `start_loading` → `loaded` → `gameready` → `gameplay_start`;
    - `analytics.php` примерно раз в 15 с;
-   - `config.json`.
+   - `config.json`;
+   - при показе рекламы — `funnel.php` с `ADS_`, в консоли `[HTML funnel] ad interstitial request (…)`.
 4. **Админка** (если игра заведена на сервере): у игры появились онлайн и игроки, в воронке `HTML_` — шаги
-   загрузки, во вкладке «Воронка» — `Level*`.
+   загрузки, во вкладке «Воронка» — `Level*`, в разделе «Реклама» — вызовы после первого показа рекламы.
 
-## 10. Итог для пользователя
+## 11. Итог для пользователя
 
 Коротко перечисли:
 - что подключено и в каких файлах;
