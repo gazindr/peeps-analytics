@@ -40,6 +40,7 @@ public class AnalyticsManager : MonoBehaviour
     private float sendTimer;
     public bool countPlaytime;
     public string _device = "";
+    [Tooltip("Platform name sent with every event. Empty = detected automatically (editor / android / ios / webgl / Playgama platform id). A value set here is kept as is.")]
     public string _platformName = "";
     public string _gameVersion = "";
     private string nullFlag = " ";
@@ -151,7 +152,11 @@ public class AnalyticsManager : MonoBehaviour
     public void InitAnalytics(int timer)
     {
         sendInterval = timer;
-        _platformName = DetectPlatformName();
+        // A platform written in the inspector (e.g. "googleplay") is kept; only an empty field is detected.
+        if (string.IsNullOrWhiteSpace(_platformName))
+            _platformName = DetectPlatformName();
+        else
+            _platformName = _platformName.Trim();
         _device = DetectDevice();
         _gameVersion = ResolveGameVersion();
         DontDestroyOnLoad(gameObject);
