@@ -91,9 +91,12 @@ public class AnalyticsFunnel : MonoBehaviour
             gameReadySent = true;
         }
 
+        // Timing checkpoints carry the time of this call: SendFunnel may first wait up to 5 s for a player id.
+        float elapsed = IsTimingCheckpoint(cp) ? ResolveTimingElapsed() : 0f;
+
         try
         {
-            StartCoroutine(SendFunnel(name, cp));
+            StartCoroutine(SendFunnel(name, cp, elapsed));
         }
         catch (Exception e)
         {
@@ -212,6 +215,12 @@ public class AnalyticsFunnel : MonoBehaviour
         return AnalyticsManager.ResolveGameVersion();
     }
 
+    static bool IsTimingCheckpoint(string key)
+    {
+        return string.Equals(key, "gameready", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(key, "loaded", StringComparison.OrdinalIgnoreCase);
+    }
+
     static float ResolveTimingElapsed()
     {
         float elapsed = HtmlFunnelJs.GetElapsedSec();
@@ -220,7 +229,7 @@ public class AnalyticsFunnel : MonoBehaviour
         return elapsed > 0f ? elapsed : 0f;
     }
 
-    IEnumerator SendFunnel(string funnelName, string key)
+    IEnumerator SendFunnel(string funnelName, string key, float elapsed)
     {
         string url = ResolveFunnelUrl();
         if (string.IsNullOrEmpty(url))
@@ -262,10 +271,8 @@ public class AnalyticsFunnel : MonoBehaviour
             duration = 0f,
             gameready = 0f
         };
-        if (string.Equals(key, "gameready", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(key, "loaded", StringComparison.OrdinalIgnoreCase))
+        if (IsTimingCheckpoint(key))
         {
-            float elapsed = ResolveTimingElapsed();
             if (elapsed > 0f)
             {
                 data.duration = elapsed;

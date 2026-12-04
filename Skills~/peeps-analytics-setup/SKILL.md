@@ -45,10 +45,10 @@ PeepsGames видны:
 В `Packages/manifest.json`, в `dependencies`, добавь строку, если её ещё нет:
 
 ```json
-"com.peeps.analytics": "https://github.com/gazindr/peeps-analytics.git#v1.10.0"
+"com.peeps.analytics": "https://github.com/gazindr/peeps-analytics.git#v1.10.1"
 ```
 
-Тег (`#v1.10.0`) — последний релиз из https://github.com/gazindr/peeps-analytics/tags. С тегом сборки
+Тег (`#v1.10.1`) — последний релиз из https://github.com/gazindr/peeps-analytics/tags. С тегом сборки
 воспроизводимы, обновление — смена тега.
 
 Файлы пакета после импорта лежат в `Library/PackageCache/com.peeps.analytics@*/`. **Не правь их**: при

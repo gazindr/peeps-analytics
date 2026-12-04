@@ -55,7 +55,7 @@ https://github.com/gazindr/peeps-analytics.git
 | --- | --- |
 | `AnalyticsManager` | heartbeat, playtime, FPS, кастомные события → `analytics.php`. На старте шлёт `HTML_ / gameready` |
 | `AnalyticsFunnel` | `SetFunnel("Level1", 1)` → `funnel.php`. `gameready` считает время от того же старта, что и `gameloading` |
-| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P), с 1.10.0 — события рекламы |
+| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P), с 1.10.0 — события рекламы, с 1.10.1 `loaded` несёт момент загрузки Unity, а не момент отправки |
 | `HtmlFunnel.jslib` | общий `player_id` у HTML и C# |
 | `RemoteConfigLoader` | только получает флаги |
 | `RemoteConfigActions` | закрытый скрипт игры: читает лоадер и применяет флаги |

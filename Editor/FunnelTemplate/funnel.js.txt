@@ -8,8 +8,9 @@
     var GAME_VERSION = '__BAKED_GAME_VERSION__';
     // Template revision. The editor replaces an older funnel.js in the WebGL template and keeps
     // SERVER_HOST / GAME_FOLDER. 2 = gameplay_start for C2P (BetterAnalytics 1.9.0),
-    // 3 = Playgama Bridge is only touched after initialize() (1.9.1), 4 = ad events ADS_ (1.10.0).
-    var FUNNEL_JS_VERSION = 4;
+    // 3 = Playgama Bridge is only touched after initialize() (1.9.1), 4 = ad events ADS_ (1.10.0),
+    // 5 = loaded reports the moment Unity loaded, not the moment it is sent (1.10.1).
+    var FUNNEL_JS_VERSION = 5;
 
     if (window.__htmlFunnelInited) return;
     window.__htmlFunnelInited = true;
@@ -293,18 +294,20 @@
         var loadSec = elapsedSec();
         logFunnel('loaded requested', 'startOk=', startOk, 'load=' + formatLoadSec(loadSec) + 's');
         logFunnel('game loaded in ' + formatLoadSec(loadSec) + 's');
+        // Game Loading is the moment Unity loaded (loadSec). Before 1.10.1 the time was taken when the request
+        // went out, after waiting for start_loading, which added up to 3 s (about 20 s in a background tab).
         function sendLoaded() {
-            send('loaded', { gameloading: elapsedSec() });
+            send('loaded', { gameloading: loadSec });
         }
         if (startOk) {
             sendLoaded();
             return;
         }
         sendStartLoading();
-        var waited = 0;
+        // real time: a background tab runs this timer about once a second, not every 150 ms
+        var waitStart = Date.now();
         var timer = setInterval(function () {
-            waited += 150;
-            if (startOk || waited >= 3000) {
+            if (startOk || Date.now() - waitStart >= 3000) {
                 clearInterval(timer);
                 if (!startOk)
                     logFunnel('loaded sending anyway, start_loading not confirmed');
@@ -328,10 +331,9 @@
             return;
         }
         sendStartLoading();
-        var waited = 0;
+        var waitStart = Date.now();
         var timer = setInterval(function () {
-            waited += 150;
-            if (startOk || waited >= 3000) {
+            if (startOk || Date.now() - waitStart >= 3000) {
                 clearInterval(timer);
                 sendGameplay();
             }
