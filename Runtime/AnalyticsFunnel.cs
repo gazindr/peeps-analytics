@@ -237,7 +237,7 @@ public class AnalyticsFunnel : MonoBehaviour
             Debug.LogWarning("[AnalyticsFunnel] funnel URL is empty — skip.");
             yield break;
         }
-        if (PeepsPlayHere.IsBlocked)
+        if (PeepsSession.Closed)
             yield break;
 
         string playerId = ResolvePlayerId();
@@ -292,7 +292,7 @@ public class AnalyticsFunnel : MonoBehaviour
         request.downloadHandler = new DownloadHandlerBuffer();
         request.SetRequestHeader("Content-Type", "application/json");
         yield return request.SendWebRequest();
-        if (PeepsPlayHere.Check(request))
+        if (PeepsSession.Check(request))
             yield break;
 
 //#if UNITY_EDITOR

@@ -135,7 +135,7 @@ public static class HtmlFunnelWebGLInstaller
     static readonly Regex FunnelJsFolderRe = new Regex(@"var\s+GAME_FOLDER\s*=\s*['""]([^'""]*)['""]", RegexOptions.CultureInvariant);
 
     // SHA-1 of every funnel.js template the package shipped before the current one, normalized by NormalizeFunnelJs
-    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad, v1.9.0, v1.9.1 = v1.9.2, v1.10.0, v1.10.1). Only such untouched copies
+    // (3a86725, 7f76b18, 74ef918, 72f632e, 1252dad, v1.9.0, v1.9.1 = v1.9.2, v1.10.0, v1.10.1, v1.11.0). Only such untouched copies
     // are replaced automatically.
     static readonly string[] StockFunnelJsSha1 =
     {
@@ -148,6 +148,7 @@ public static class HtmlFunnelWebGLInstaller
         "a66e2856bdae70418157d8dd0bcec1de9cb6c323",
         "7fa9b99e27137e84e89cb5b707bfc5fab2908e7b",
         "c67349d680dee20feb3cfdcfefeb83d7b351b4a7",
+        "d9f5b63cdf5f02086eb0bb617d2f130f15880b35",
     };
     static readonly Regex FunnelJsVersionValueRe = new Regex(@"var\s+GAME_VERSION\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
     static readonly Regex FunnelJsHostValueRe = new Regex(@"var\s+SERVER_HOST\s*=\s*['""][^'""]*['""]", RegexOptions.CultureInvariant);
@@ -214,8 +215,8 @@ public static class HtmlFunnelWebGLInstaller
                                      (have < 4 ? "It does not send ad events (the admin's «Реклама» cards). " : "") +
                                      (have < 5 ? "Its Game Loading time may include the wait for start_loading (up to 3 s, " +
                                                  "more in a background tab): send loaded with the time taken when Unity loaded. " : "") +
-                                     (have < 6 ? "It does not show the «Play here!» banner before Unity starts (the game " +
-                                                 "still shows it once Unity gets the server's answer). " : "") +
+                                     (have < 7 ? "It does not read the server's session answer before Unity starts (the game " +
+                                                 "still does once Unity gets it). " : "") +
                                      "Merge the new template (Reinstall funnel.js) and re-apply your changes.\n" + dst);
                 }
                 return false;

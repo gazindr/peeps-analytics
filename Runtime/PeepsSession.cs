@@ -1,56 +1,59 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 
-/// <summary>
-/// «Play here!» banner (BetterAnalytics 1.11.0). The server answers every request from a site its owner listed
-/// with 403 and JSON <c>{"peeps_blocked":1,"url":"https://...","title":"Play here!","text":"","button":"PLAY"}</c>.
-/// Analytics, funnel and remote config pass their responses here; the first such answer covers the whole page with
-/// a banner that cannot be closed and opens <c>url</c>. funnel.js does the same before Unity starts.
-/// An answer without an http(s) url only stops the requests, no banner.
-/// </summary>
-public static class PeepsPlayHere
+// Banner for sites the server owner listed (BetterAnalytics 1.11.0+, quiet since 1.12.0). The server answers them
+// with an ordinary-looking 200 {"success":true,"session":"<base64>"}; the base64 is {u: url, t: title, x: text,
+// b: button}, each byte XOR (i*31+7)&255. Analytics, funnel and remote config pass their responses to Check: the first
+// such answer covers the page with a banner that cannot be closed and opens u, and stops further requests. funnel.js
+// does the same before Unity starts. Names, strings and logs here stay neutral on purpose: they end up in the build.
+public static class PeepsSession
 {
     [Serializable]
     public class Info
     {
-        public int peeps_blocked;
-        public string url = "";
-        public string title = "";
-        public string text = "";
-        public string button = "";
+        public string u = "";
+        public string t = "";
+        public string x = "";
+        public string b = "";
     }
 
-    /// <summary>The server blocked this site: analytics stops sending.</summary>
-    public static bool IsBlocked { get; private set; }
+    [Serializable]
+    class Answer
+    {
+        public bool success;
+        public string session;
+    }
 
-    /// <summary>The banner is up (WebGL page or the fallback overlay).</summary>
-    public static bool IsShown { get; private set; }
+    /// <summary>The server closed this page's session (listed site): analytics stops sending.</summary>
+    public static bool Closed { get; private set; }
 
-    /// <summary>Raised once, when the server blocked this site (also with an empty url).</summary>
-    public static event Action<Info> Blocked;
+    /// <summary>The banner is up (WebGL page or the fallback view).</summary>
+    public static bool Shown { get; private set; }
+
+    /// <summary>Raised once when the session gets closed (also without a url).</summary>
+    public static event Action<Info> OnClosed;
 
 #if UNITY_WEBGL && !UNITY_EDITOR
     [DllImport("__Internal")]
-    static extern int PeepsPlayHere_Show(string json);
+    static extern int HtmlFunnel_ApplySession(string json);
 #endif
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void ResetStatics()
     {
         // Enter Play Mode without domain reload keeps statics between sessions
-        IsBlocked = false;
-        IsShown = false;
-        Blocked = null;
+        Closed = false;
+        Shown = false;
+        OnClosed = null;
     }
 
-    /// <summary>
-    /// Checks a finished request. True when the server answered peeps_blocked (banner shown if it has a url).
-    /// </summary>
+    /// <summary>Checks a finished request. True when it carried the session answer.</summary>
     public static bool Check(UnityWebRequest request)
     {
-        if (request == null || request.responseCode != 403)
+        if (request == null)
             return false;
         string body;
         try
@@ -67,27 +70,18 @@ public static class PeepsPlayHere
     /// <summary>Same as <see cref="Check"/> for a response body.</summary>
     public static bool CheckBody(string body)
     {
-        if (string.IsNullOrEmpty(body) || body.IndexOf("peeps_blocked", StringComparison.Ordinal) < 0)
+        if (string.IsNullOrEmpty(body) || body.IndexOf("\"session\"", StringComparison.Ordinal) < 0)
             return false;
-        Info info = null;
-        try
-        {
-            info = JsonUtility.FromJson<Info>(body);
-        }
-        catch
-        {
-            // not JSON
-        }
-        if (info == null || info.peeps_blocked == 0)
+        Info info = Decode(body);
+        if (info == null)
             return false;
 
-        if (!IsBlocked)
+        if (!Closed)
         {
-            IsBlocked = true;
-            Debug.LogWarning("[Play here] The server blocked this site. " + (HasUrl(info) ? info.url : "(no url, no banner)"));
+            Closed = true;
             try
             {
-                Blocked?.Invoke(info);
+                OnClosed?.Invoke(info);
             }
             catch (Exception e)
             {
@@ -98,49 +92,63 @@ public static class PeepsPlayHere
         return true;
     }
 
+    static Info Decode(string body)
+    {
+        try
+        {
+            Answer answer = JsonUtility.FromJson<Answer>(body);
+            if (answer == null || !answer.success || string.IsNullOrEmpty(answer.session))
+                return null;
+            byte[] bytes = Convert.FromBase64String(answer.session);
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = (byte)(bytes[i] ^ ((i * 31 + 7) & 255));
+            return JsonUtility.FromJson<Info>(Encoding.UTF8.GetString(bytes));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>Shows the banner (no-op without an http(s) url). Also a way to preview it.</summary>
     public static void Show(Info info)
     {
-        if (IsShown || !HasUrl(info))
+        if (Shown || !HasUrl(info))
             return;
-        if (string.IsNullOrEmpty(info.title)) info.title = "Play here!";
-        if (string.IsNullOrEmpty(info.button)) info.button = "PLAY";
 #if UNITY_WEBGL && !UNITY_EDITOR
         try
         {
-            IsShown = PeepsPlayHere_Show(JsonUtility.ToJson(info)) == 1;
+            Shown = HtmlFunnel_ApplySession(JsonUtility.ToJson(info)) == 1;
         }
-        catch (Exception e)
+        catch
         {
-            Debug.LogWarning("[Play here] " + e.Message);
+            // plugin missing
         }
-        if (IsShown)
+        if (Shown)
             return;
 #endif
-        IsShown = true;
-        var go = new GameObject("PeepsPlayHere");
+        Shown = true;
+        var go = new GameObject("Session");
         UnityEngine.Object.DontDestroyOnLoad(go);
         go.hideFlags = HideFlags.DontSave;
-        go.AddComponent<PeepsPlayHereOverlay>().info = info;
+        go.AddComponent<PeepsSessionView>().info = info;
     }
 
     static bool HasUrl(Info info)
     {
-        if (info == null || string.IsNullOrEmpty(info.url))
+        if (info == null || string.IsNullOrEmpty(info.u))
             return false;
-        string u = info.url.Trim();
+        string u = info.u.Trim();
         return u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || u.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
     }
 }
 
-/// <summary>
-/// Fallback banner outside a WebGL page (Editor preview, other platforms): IMGUI over everything, cannot be closed.
-/// </summary>
+// Fallback outside a WebGL page (Editor preview, other platforms): IMGUI over everything, cannot be closed.
 [AddComponentMenu("")]
-public class PeepsPlayHereOverlay : MonoBehaviour
+public class PeepsSessionView : MonoBehaviour
 {
-    public PeepsPlayHere.Info info;
+    public PeepsSession.Info info;
 
     Texture2D dim, card, button;
     GUIStyle titleStyle, textStyle, buttonStyle;
@@ -191,15 +199,16 @@ public class PeepsPlayHereOverlay : MonoBehaviour
         float h = s * 0.62f;
         var cardRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
         GUI.DrawTexture(cardRect, card);
-        GUI.Label(new Rect(cardRect.x, cardRect.y + h * 0.06f, w, h * 0.36f), info.title, titleStyle);
-        if (!string.IsNullOrEmpty(info.text))
-            GUI.Label(new Rect(cardRect.x + w * 0.05f, cardRect.y + h * 0.42f, w * 0.9f, h * 0.18f), info.text, textStyle);
+        if (!string.IsNullOrEmpty(info.t))
+            GUI.Label(new Rect(cardRect.x, cardRect.y + h * 0.06f, w, h * 0.36f), info.t, titleStyle);
+        if (!string.IsNullOrEmpty(info.x))
+            GUI.Label(new Rect(cardRect.x + w * 0.05f, cardRect.y + h * 0.42f, w * 0.9f, h * 0.18f), info.x, textStyle);
         var buttonRect = new Rect(cardRect.x + w * 0.2f, cardRect.y + h * 0.64f, w * 0.6f, h * 0.26f);
         GUI.DrawTexture(buttonRect, button);
-        GUI.Label(buttonRect, (char)0x25B6 + " " + info.button, buttonStyle);
+        GUI.Label(buttonRect, (char)0x25B6 + (string.IsNullOrEmpty(info.b) ? "" : " " + info.b), buttonStyle);
 
         // the whole screen is the button; nothing reaches the game's IMGUI
         if (GUI.Button(full, GUIContent.none, GUIStyle.none))
-            Application.OpenURL(info.url.Trim());
+            Application.OpenURL(info.u.Trim());
     }
 }

@@ -460,7 +460,7 @@ public class AnalyticsManager : MonoBehaviour
             Debug.LogWarning("[Analytics] baseUrl is empty — skip send.");
             yield break;
         }
-        if (PeepsPlayHere.IsBlocked)
+        if (PeepsSession.Closed)
             yield break;
 
         AnalyticsData data = new AnalyticsData();
@@ -483,7 +483,7 @@ public class AnalyticsManager : MonoBehaviour
         request.SetRequestHeader("Content-Type", "application/json");
 
         yield return request.SendWebRequest();
-        PeepsPlayHere.Check(request);
+        PeepsSession.Check(request);
 
 #if UNITY_EDITOR
         if (request.result == UnityWebRequest.Result.Success)

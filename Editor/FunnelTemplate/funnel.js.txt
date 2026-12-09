@@ -10,8 +10,8 @@
     // SERVER_HOST / GAME_FOLDER. 2 = gameplay_start for C2P (BetterAnalytics 1.9.0),
     // 3 = Playgama Bridge is only touched after initialize() (1.9.1), 4 = ad events ADS_ (1.10.0),
     // 5 = loaded reports the moment Unity loaded, not the moment it is sent (1.10.1),
-    // 6 = «Play here!» banner when the server blocks this site (1.11.0).
-    var FUNNEL_JS_VERSION = 6;
+    // 6-7 = session answer of the server (1.11.0-1.12.0).
+    var FUNNEL_JS_VERSION = 7;
 
     if (window.__htmlFunnelInited) return;
     window.__htmlFunnelInited = true;
@@ -39,7 +39,7 @@
     var gameplayPolls = 0;
     var playerContextReady = false;
     var startedAt = Date.now();
-    var serverBlocked = false; // the server answered peeps_blocked: no more requests from this page
+    var sessionClosed = false;
 
     function formatLoadSec(sec) {
         var n = Number(sec);
@@ -190,36 +190,31 @@
         return '';
     }
 
-    // <play-here> BetterAnalytics 1.11.0. The same block is in Plugins/WebGL/HtmlFunnel.jslib (build without funnel.js): keep both equal.
-    // The server answers every request from a site its owner listed (nginx $pirate_site) with 403 and
-    // {"peeps_blocked":1,"url":"https://...","title":"Play here!","text":"","button":"PLAY"}. The page then gets a
-    // full-screen banner that cannot be closed; a click opens url. No http(s) url = no banner.
-    function peepsPlayHereInfo(text) {
-        if (!text || String(text).indexOf('peeps_blocked') < 0) return null;
+    function readSession(text) {
+        if (!text || String(text).indexOf('"session"') < 0) return null;
         try {
             var o = JSON.parse(String(text));
-            if (o && o.peeps_blocked) return o;
-        } catch (e) { /* ignore */ }
-        return null;
+            if (!o || o.success !== true || typeof o.session !== 'string') return null;
+            var raw = atob(o.session), bytes = new Uint8Array(raw.length);
+            for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i) ^ ((i * 31 + 7) & 255);
+            var s = JSON.parse(new TextDecoder().decode(bytes));
+            return s && typeof s === 'object' ? s : null;
+        } catch (e) { return null; }
     }
 
-    function peepsPlayHereShow(info) {
-        if (typeof window.__peepsPlayHere === 'function' && window.__peepsPlayHere !== peepsPlayHereShow)
-            return window.__peepsPlayHere(info);
-        window.__peepsPlayHere = peepsPlayHereShow;
-        info = info || {};
-        var url = String(info.url || '').trim();
+    function applySession(s) {
+        if (window.funnel && typeof window.funnel.applySession === 'function' && window.funnel.applySession !== applySession)
+            return window.funnel.applySession(s);
+        s = s || {};
+        var url = String(s.u || '').trim();
         if (!/^https?:\/\//i.test(url)) return false;
-        if (window.__peepsPlayHereShown) return true;
-        window.__peepsPlayHereShown = true;
+        if (window.__htmlFunnelS) return true;
+        window.__htmlFunnelS = 1;
 
-        var title = String(info.title || 'Play here!');
-        var text = String(info.text || '');
-        var button = String(info.button || 'PLAY');
-        var styled = [];
-
+        var applied = [];
+        var kf = 'k' + Math.random().toString(36).slice(2, 8);
         function css(el, rules) {
-            styled.push([el, rules]);
+            applied.push([el, rules]);
             for (var k in rules)
                 if (Object.prototype.hasOwnProperty.call(rules, k)) el.style.setProperty(k, rules[k], 'important');
             return el;
@@ -229,7 +224,7 @@
             if (content) el.textContent = content;
             return css(el, rules);
         }
-        function open(e) {
+        function go(e) {
             if (e) {
                 try { e.preventDefault(); e.stopPropagation(); } catch (e0) { /* ignore */ }
             }
@@ -239,14 +234,12 @@
                 try { w.opener = null; } catch (e2) { /* ignore */ }
                 return;
             }
-            // popups blocked (sandboxed iframe): leave the page itself
             try { window.top.location.href = url; return; } catch (e3) { /* ignore */ }
             try { window.location.href = url; } catch (e4) { /* ignore */ }
         }
 
         var anim = document.createElement('style');
-        anim.textContent = '@keyframes peepsPlayHerePulse{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}';
-
+        anim.textContent = '@keyframes ' + kf + '{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}';
         var root = box('div', '', {
             position: 'fixed', left: '0', top: '0', right: '0', bottom: '0', width: '100vw', height: '100vh',
             margin: '0', padding: '4vmin', 'box-sizing': 'border-box', 'z-index': '2147483647',
@@ -256,28 +249,29 @@
             'font-family': '"Arial Black", Arial, Helvetica, sans-serif', 'user-select': 'none',
             'touch-action': 'manipulation'
         });
-        root.id = 'peeps-play-here';
         var card = box('a', '', {
             display: 'flex', 'flex-direction': 'column', 'align-items': 'center', gap: '3.5vmin',
             width: 'min(94vw, 1100px)', 'max-height': '92vh', padding: '6vmin 5vmin', 'box-sizing': 'border-box',
             'border-radius': '32px', background: 'linear-gradient(160deg, #ffd23f 0%, #ff7b1c 100%)',
             'box-shadow': '0 0 0 8px #ffffff, 0 24px 70px rgba(0,0,0,0.65)', color: '#ffffff',
-            'text-decoration': 'none', 'text-align': 'center', animation: 'peepsPlayHerePulse 1.4s ease-in-out infinite'
+            'text-decoration': 'none', 'text-align': 'center', animation: kf + ' 1.4s ease-in-out infinite'
         });
         card.href = url;
         card.target = '_blank';
         card.rel = 'noopener';
-        card.appendChild(box('div', title, {
-            'font-size': 'clamp(48px, 15vmin, 160px)', 'font-weight': '900', 'line-height': '1.05',
-            color: '#ffffff', 'text-shadow': '0 6px 0 rgba(120,40,0,0.35)', 'word-break': 'break-word'
-        }));
-        if (text) {
-            card.appendChild(box('div', text, {
+        if (s.t) {
+            card.appendChild(box('div', String(s.t), {
+                'font-size': 'clamp(48px, 15vmin, 160px)', 'font-weight': '900', 'line-height': '1.05',
+                color: '#ffffff', 'text-shadow': '0 6px 0 rgba(120,40,0,0.35)', 'word-break': 'break-word'
+            }));
+        }
+        if (s.x) {
+            card.appendChild(box('div', String(s.x), {
                 'font-size': 'clamp(18px, 4.2vmin, 40px)', 'font-weight': '700', 'line-height': '1.25',
                 color: '#4a1d00', 'font-family': 'Arial, Helvetica, sans-serif'
             }));
         }
-        card.appendChild(box('div', String.fromCharCode(0x25B6) + ' ' + button, {
+        card.appendChild(box('div', String.fromCharCode(0x25B6) + (s.b ? ' ' + String(s.b) : ''), {
             display: 'inline-block', padding: '2.6vmin 9vmin', 'border-radius': '999px',
             background: 'linear-gradient(180deg, #5cf06a 0%, #1fae35 100%)', color: '#ffffff',
             'box-shadow': '0 7px 0 #137a24, 0 12px 28px rgba(0,0,0,0.35)',
@@ -285,33 +279,31 @@
             'text-shadow': '0 3px 0 rgba(0,0,0,0.25)'
         }));
         root.appendChild(card);
-        root.addEventListener('click', open, true);
+        root.addEventListener('click', go, true);
 
-        function leaveFullscreenAndLock() {
+        function release() {
             try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch (e) { /* ignore */ }
             try {
                 if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () { /* ignore */ });
                 else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
             } catch (e2) { /* ignore */ }
         }
-        // the game behind gets no keys (the banner already covers every pointer and touch)
-        function swallowKey(e) {
+        function eat(e) {
             try { e.stopImmediatePropagation(); e.preventDefault(); } catch (e0) { /* ignore */ }
         }
-        ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, swallowKey, true); });
-        document.addEventListener('pointerlockchange', leaveFullscreenAndLock, true);
-        document.addEventListener('fullscreenchange', leaveFullscreenAndLock, true);
-        document.addEventListener('webkitfullscreenchange', leaveFullscreenAndLock, true);
+        ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, eat, true); });
+        document.addEventListener('pointerlockchange', release, true);
+        document.addEventListener('fullscreenchange', release, true);
+        document.addEventListener('webkitfullscreenchange', release, true);
 
-        // removed, hidden or covered by something added later → back on top
         function keep() {
             var host = document.body || document.documentElement;
             if (!host) return;
             if (root.parentNode !== host || host.lastElementChild !== root) host.appendChild(root);
             var head = document.head || document.documentElement;
             if (anim.parentNode !== head) head.appendChild(anim);
-            for (var i = 0; i < styled.length; i++) {
-                var el = styled[i][0], rules = styled[i][1];
+            for (var i = 0; i < applied.length; i++) {
+                var el = applied[i][0], rules = applied[i][1];
                 for (var k in rules)
                     if (Object.prototype.hasOwnProperty.call(rules, k) &&
                         (el.style.getPropertyValue(k) !== rules[k] || el.style.getPropertyPriority(k) !== 'important'))
@@ -320,25 +312,23 @@
             if (root.hidden) root.hidden = false;
         }
         keep();
-        leaveFullscreenAndLock();
+        release();
         if (document.readyState === 'loading')
             document.addEventListener('DOMContentLoaded', keep);
-        var keepQueued = false;
+        var queued = false;
         try {
             new MutationObserver(function () {
-                if (keepQueued) return;
-                keepQueued = true;
-                setTimeout(function () { keepQueued = false; keep(); }, 30);
+                if (queued) return;
+                queued = true;
+                setTimeout(function () { queued = false; keep(); }, 30);
             }).observe(document.documentElement, { childList: true, subtree: true });
         } catch (e5) { /* ignore */ }
         setInterval(keep, 1000);
-        try { console.log('[Play here] ' + url); } catch (e6) { /* ignore */ }
         return true;
     }
-    // </play-here>
 
     function send(key, extra, onDone) {
-        if (serverBlocked) {
+        if (sessionClosed) {
             if (typeof onDone === 'function') onDone(false);
             return;
         }
@@ -396,7 +386,18 @@
                 credentials: 'omit'
             }).then(function (res) {
                 if (res && res.ok) {
-                    done(true, res.status);
+                    if (typeof res.text !== 'function') {
+                        done(true, res.status);
+                        return;
+                    }
+                    res.text().then(function (text) {
+                        var session = readSession(text);
+                        if (session) {
+                            sessionClosed = true;
+                            applySession(session);
+                        }
+                        done(true, res.status);
+                    }).catch(function () { done(true, res.status); });
                     return;
                 }
                 var status = res ? res.status : 0;
@@ -405,11 +406,6 @@
                     return;
                 }
                 res.text().then(function (text) {
-                    var playHere = peepsPlayHereInfo(text);
-                    if (playHere) {
-                        serverBlocked = true;
-                        peepsPlayHereShow(playHere);
-                    }
                     done(false, status + ' ' + String(text || '').slice(0, 180));
                 }).catch(function () { done(false, status); });
             }).catch(function (err) {
@@ -435,7 +431,7 @@
                     startInFlight = false;
                     return;
                 }
-                if (attempts >= 10 || serverBlocked) {
+                if (attempts >= 10 || sessionClosed) {
                     startInFlight = false;
                     logFunnel('start_loading gave up after', attempts, 'attempts');
                     return;
@@ -968,9 +964,7 @@
         ad: function (type, event, reason) {
             return sendAdEvent(String(type || '').toLowerCase(), String(event || '').toLowerCase(), { reason: reason, sdk: 'manual' });
         },
-        // «Play here!» banner (BetterAnalytics 1.11.0): {url, title, text, button}; C# calls it when the server blocks
-        playHere: peepsPlayHereShow,
-        isBlocked: function () { return serverBlocked; },
+        applySession: applySession,
         version: FUNNEL_JS_VERSION,
         gameFolder: GAME_FOLDER,
         serverHost: SERVER_HOST,
