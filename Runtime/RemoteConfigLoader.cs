@@ -147,7 +147,10 @@ public class RemoteConfigLoader : MonoBehaviour
             bool ok = !req.isNetworkError && !req.isHttpError;
 #endif
             string body = req.downloadHandler != null ? req.downloadHandler.text : "";
-            if (ok && !string.IsNullOrEmpty(body) && TryParseFlags(body, out remote))
+            // 403 peeps_blocked: this site is blocked on the server → «Play here!» banner, flags from cache/defaults
+            if (!ok && PeepsPlayHere.Check(req))
+                Debug.LogWarning("[RemoteConfig] Blocked by the server");
+            else if (ok && !string.IsNullOrEmpty(body) && TryParseFlags(body, out remote))
             {
                 fetchedOk = true;
                 if (showDebug)

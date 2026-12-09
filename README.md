@@ -55,9 +55,10 @@ https://github.com/gazindr/peeps-analytics.git
 | --- | --- |
 | `AnalyticsManager` | heartbeat, playtime, FPS, кастомные события → `analytics.php`. На старте шлёт `HTML_ / gameready` |
 | `AnalyticsFunnel` | `SetFunnel("Level1", 1)` → `funnel.php`. `gameready` считает время от того же старта, что и `gameloading` |
-| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P), с 1.10.0 — события рекламы, с 1.10.1 `loaded` несёт момент загрузки Unity, а не момент отправки |
+| `funnel.js` | HTML-воронка `start_loading` / `loaded` до старта Unity, пишет `game loaded` / `game ready` в консоль. С 1.9.0 — `gameplay_start` при первом gameplay start (C2P), с 1.10.0 — события рекламы, с 1.10.1 `loaded` несёт момент загрузки Unity, а не момент отправки, с 1.11.0 — плашка «Play here!» |
 | `HtmlFunnel.jslib` | общий `player_id` у HTML и C# |
 | `RemoteConfigLoader` | только получает флаги |
+| `PeepsPlayHere` | плашка «Play here!», когда сервер заблокировал сайт |
 | `RemoteConfigActions` | закрытый скрипт игры: читает лоадер и применяет флаги |
 
 Вызовы аналитики:
@@ -86,6 +87,45 @@ AnalyticsFunnel.Instance.GameplayStart(); // можно на каждом ста
 ```
 
 Обновление пакета само заменит `funnel.js` в шаблонах `Assets/WebGLTemplates/*`, если файл не правили руками (Host и Game Folder сохраняются, старый файл — в `Library/BetterAnalytics`). Изменённый вручную `funnel.js` не трогается: в консоли будет предупреждение — перенеси правки в новый шаблон (**Reinstall funnel.js**) или вызывай `GameplayStart()` из игры.
+
+## «Play here!» (заблокированные сайты)
+
+С 1.11.0. Сайт, который перезалил игру, можно отрезать на сервере. Тогда его игроки видят во всю страницу
+плашку «Play here!». Закрыть её нельзя, клик открывает твою ссылку (например, реферальную на Playgama).
+По умолчанию плашки нет нигде. Она появляется только на сайтах, которые ты сам внёс в список на сервере.
+
+Как это работает:
+
+1. Сервер отвечает на любой запрос с такого сайта (Origin или Referer) кодом `403` и JSON:
+
+```json
+{"peeps_blocked":1,"url":"https://playgama.com/...","title":"Play here!","text":"","button":"PLAY"}
+```
+
+2. `funnel.js` (шаблон 6+) показывает плашку уже на первом запросе `start_loading`, до старта Unity.
+3. Без `funnel.js` плашку показывает игра: `RemoteConfigLoader`, `AnalyticsManager` и `AnalyticsFunnel`
+   передают ответ в `PeepsPlayHere`. В WebGL плашка рисуется в HTML (`HtmlFunnel.jslib`), в Editor — IMGUI-заглушка.
+4. После такого ответа аналитика больше не шлёт запросы с этой страницы. Флаги берутся из кэша или значений по умолчанию.
+
+Без `url` (или если ссылка не `http(s)`) плашки нет: запросы просто блокируются.
+
+Поля JSON: `url` — куда ведёт клик; `title` — заголовок (по умолчанию `Play here!`); `text` — строка под ним
+(необязательно); `button` — надпись на кнопке (по умолчанию `PLAY`).
+
+На peepsgames.com список сайтов — карта `$pirate_site` в nginx (`sites-enabled/servercfg`). Ссылка лежит в
+`Games/<папка игры>/play_here.json`, если файла нет — в общем `Games/play_here.json`. Свой сервер должен
+отвечать так же: `403`, этот JSON, CORS с `Origin` запроса. Иначе браузер не даст прочитать ответ.
+Preflight `OPTIONS` должен проходить.
+
+Из кода:
+
+```csharp
+PeepsPlayHere.IsBlocked                      // сервер заблокировал этот сайт
+PeepsPlayHere.Blocked += info => Pause();     // один раз, например поставить игру на паузу
+PeepsPlayHere.Show(new PeepsPlayHere.Info { url = "https://..." }); // показать вручную / проверить
+```
+
+Работает только в билдах с 1.11.0. Копии игры, которые уже лежат на чужих сайтах, плашку не покажут.
 
 ## Реклама
 
