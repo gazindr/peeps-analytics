@@ -286,28 +286,32 @@ public class AnalyticsFunnel : MonoBehaviour
         }
 
         string json = JsonUtility.ToJson(data);
-        UnityWebRequest request = new UnityWebRequest(url, "POST");
-        byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
-        request.uploadHandler = new UploadHandlerRaw(bodyRaw);
-        request.downloadHandler = new DownloadHandlerBuffer();
-        request.SetRequestHeader("Content-Type", "application/json");
-        yield return request.SendWebRequest();
-        if (PeepsSession.Check(request))
-            yield break;
+        // using + timeout: see AnalyticsManager.SendCoroutine.
+        using (UnityWebRequest request = new UnityWebRequest(url, "POST"))
+        {
+            byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
+            request.uploadHandler = new UploadHandlerRaw(bodyRaw);
+            request.downloadHandler = new DownloadHandlerBuffer();
+            request.SetRequestHeader("Content-Type", "application/json");
+            request.timeout = AnalyticsManager.RequestTimeoutSeconds;
+            yield return request.SendWebRequest();
+            if (PeepsSession.Check(request))
+                yield break;
 
 //#if UNITY_EDITOR
-        if (request.result == UnityWebRequest.Result.Success)
-        {
-            FunnelResponse parsed = null;
-            try { parsed = JsonUtility.FromJson<FunnelResponse>(request.downloadHandler.text); }
-            catch { /* ignore */ }
-            string extra = parsed == null
-                ? ""
-                : $" inserted={parsed.inserted} mode={parsed.uniqueness}";
-            Debug.Log($"[AnalyticsFunnel] {playerId} {funnelName}#{key}{extra}");
-        }
-        else
-            Debug.LogWarning($"[AnalyticsFunnel] Error: {request.error}");
+            if (request.result == UnityWebRequest.Result.Success)
+            {
+                FunnelResponse parsed = null;
+                try { parsed = JsonUtility.FromJson<FunnelResponse>(request.downloadHandler.text); }
+                catch { /* ignore */ }
+                string extra = parsed == null
+                    ? ""
+                    : $" inserted={parsed.inserted} mode={parsed.uniqueness}";
+                Debug.Log($"[AnalyticsFunnel] {playerId} {funnelName}#{key}{extra}");
+            }
+            else
+                Debug.LogWarning($"[AnalyticsFunnel] Error: {request.error}");
 //#endif
+        }
     }
 }

@@ -242,7 +242,23 @@ public class AnalyticsManager : MonoBehaviour
         return null;
     }
 
+    // Type lookups are cached: without it every send (each sendInterval) walked every assembly and,
+    // for a name not found directly, every type of Assembly-CSharp, which is a frame hitch on WebGL/IL2CPP.
+    static readonly System.Collections.Generic.Dictionary<string, Type> TypeCache =
+        new System.Collections.Generic.Dictionary<string, Type>();
+
     static Type FindTypeByName(string typeName)
+    {
+        if (string.IsNullOrEmpty(typeName))
+            return null;
+        if (TypeCache.TryGetValue(typeName, out Type cached))
+            return cached;
+        Type found = FindTypeByNameUncached(typeName);
+        TypeCache[typeName] = found;
+        return found;
+    }
+
+    static Type FindTypeByNameUncached(string typeName)
     {
         foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
@@ -422,12 +438,20 @@ public class AnalyticsManager : MonoBehaviour
         return (int)playtimePlayer;
     }
 
+    static bool _devPanelFpsResolved;
+    static MethodInfo _devPanelFpsMethod;
+
     static float TryGetDevPanelAverageFps(float windowSeconds)
     {
         try
         {
-            Type panel = FindTypeByName("RuntimeDevPanel");
-            MethodInfo method = panel?.GetMethod("GetAverageFps", BindingFlags.Public | BindingFlags.Static);
+            if (!_devPanelFpsResolved)
+            {
+                _devPanelFpsResolved = true;
+                Type panel = FindTypeByName("RuntimeDevPanel");
+                _devPanelFpsMethod = panel?.GetMethod("GetAverageFps", BindingFlags.Public | BindingFlags.Static);
+            }
+            MethodInfo method = _devPanelFpsMethod;
             if (method == null)
                 return 0f;
             object value = method.Invoke(null, new object[] { windowSeconds });
@@ -476,20 +500,28 @@ public class AnalyticsManager : MonoBehaviour
         PlayerPrefs.SetInt("Playtime", _pt);
         string json = JsonUtility.ToJson(data);
 
-        UnityWebRequest request = new UnityWebRequest(baseUrl, "POST");
-        byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
-        request.uploadHandler = new UploadHandlerRaw(bodyRaw);
-        request.downloadHandler = new DownloadHandlerBuffer();
-        request.SetRequestHeader("Content-Type", "application/json");
+        // using: a request that is not disposed keeps its native buffers (WebGL heap grows every sendInterval).
+        // timeout: a hung server must not keep requests piling up, one per sendInterval.
+        using (UnityWebRequest request = new UnityWebRequest(baseUrl, "POST"))
+        {
+            byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
+            request.uploadHandler = new UploadHandlerRaw(bodyRaw);
+            request.downloadHandler = new DownloadHandlerBuffer();
+            request.SetRequestHeader("Content-Type", "application/json");
+            request.timeout = RequestTimeoutSeconds;
 
-        yield return request.SendWebRequest();
-        PeepsSession.Check(request);
+            yield return request.SendWebRequest();
+            PeepsSession.Check(request);
 
 #if UNITY_EDITOR
-        if (request.result == UnityWebRequest.Result.Success)
-            Debug.Log($"[Analytics] {playerId}  Sent flags: {flags}, playtime: {Mathf.FloorToInt(playtimeSession)}s, fps: {data.fps:0.0}");
-        else
-            Debug.LogWarning($"[Analytics] Error sending analytics: {request.error}");
+            if (request.result == UnityWebRequest.Result.Success)
+                Debug.Log($"[Analytics] {playerId}  Sent flags: {flags}, playtime: {Mathf.FloorToInt(playtimeSession)}s, fps: {data.fps:0.0}");
+            else
+                Debug.LogWarning($"[Analytics] Error sending analytics: {request.error}");
 #endif
+        }
     }
+
+    /// <summary>Seconds before an analytics or funnel request is aborted.</summary>
+    public const int RequestTimeoutSeconds = 15;
 }
